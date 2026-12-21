@@ -1,0 +1,23 @@
+name: ci-check-mustfail
+on:
+  push:
+    branches: ['ci-check/**']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Unit tests (client frameworks) on the old generators, expected to fail
+        run: npx vitest run unit/client-frameworks.spec.ts
