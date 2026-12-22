@@ -1,0 +1,70 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/**']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Client framework tests
+        run: npx vitest run unit/client-frameworks.spec.ts
+      - name: Go to the exact PR commit (pass branch only)
+        if: ${{ endsWith(github.ref, 'pass') }}
+        run: git checkout -q HEAD~1 && git log -1 --format=%H
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p tsconfig.node.json
+      - name: All unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+  client:
+    name: generated code on webdriverio ${{ matrix.wdio }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 9.7.0 is the old minimum in the sample's comment, so it only runs with the old generator
+        wdio: ${{ fromJSON(endsWith(github.ref, 'pass') && '["9.15.0", "9.33.1", "10.2.0"]' || '["9.7.0", "9.15.0", "9.33.1", "10.2.0"]') }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Write the generated files
+        env:
+          WDIO_OUT: ${{ runner.temp }}/wdio
+        run: npx vitest run unit/generate-wdio.spec.ts
+      - name: Install webdriverio (no lifecycle scripts)
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/wdio" "webdriverio@${{ matrix.wdio }}"
+      - name: Node 20 for the old webdriverio, which cannot start a session on the current LTS
+        if: ${{ matrix.wdio == '9.7.0' }}
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 20
+      - name: Run every generated file
+        run: node .github/ci-check/run-wdio.mjs "$RUNNER_TEMP/wdio"
