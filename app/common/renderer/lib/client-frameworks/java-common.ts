@@ -181,7 +181,7 @@ driver.perform(Arrays.asList(swipe));
   }
 
   codeFor_getSession(): string {
-    return `var caps = driver.getCapabilities();`;
+    return `var caps = driver.getSessionDetails();`;
   }
 
   codeFor_getAppiumCommands(): string {
@@ -254,11 +254,11 @@ var timeouts = Map.ofEntries(
   }
 
   codeFor_setOrientation(varNameIgnore: unknown, varIndexIgnore: unknown, orientation: string): string {
-    return `driver.rotate(ScreenOrientation.valueOf(${this.quote(String(orientation).toUpperCase())}));`;
+    return `driver.rotate(${this.quote(orientation)});`;
   }
 
   codeFor_getGeoLocation(): string {
-    return `var location = driver.getLocation();`;
+    return `var location = driver.location();`;
   }
 
   codeFor_setGeoLocation(varNameIgnore: unknown, varIndexIgnore: unknown, location: unknown): string {
@@ -271,8 +271,17 @@ var timeouts = Map.ofEntries(
     return `driver.setLocation(new Location(${latitude}, ${longitude}${altitudeArg}));`;
   }
 
-  codeFor_rotateDevice(varNameIgnore: unknown, varIndexIgnore: unknown, x: number, y: number, z: number): string {
-    return `driver.rotate(new DeviceRotation(${x}, ${y}, ${z}));`;
+  codeFor_rotateDevice(
+    varNameIgnore: unknown,
+    varIndexIgnore: unknown,
+    x: number,
+    y: number,
+    radius: number,
+    rotation: number,
+    touchCount: number,
+    duration: number,
+  ): string {
+    return `driver.rotate(new DeviceRotation(${x}, ${y}, ${radius}, ${rotation}, ${touchCount}, ${duration}));`;
   }
 
   // App Management
