@@ -1,0 +1,70 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/**']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Client framework tests
+        run: npx vitest run unit/client-frameworks.spec.ts
+      - name: Go to the exact PR commit (pass branch only)
+        if: ${{ endsWith(github.ref, 'pass') }}
+        run: git checkout -q HEAD~1 && git log -1 --format=%H
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p tsconfig.node.json
+      - name: All unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+  compile:
+    name: javac (java-client ${{ matrix.client }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - client: 9.1.0
+            selenium: 4.17.0
+          - client: 10.1.1
+            selenium: 4.42.0
+          - client: 11.1.0
+            selenium: 4.50.0
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Write the generated Java files
+        env:
+          JAVA_OUT: ${{ runner.temp }}/java
+        run: npx vitest run unit/generate-java.spec.ts
+      - name: Fetch the Java libraries
+        run: bash .github/ci-check/deps.sh "${{ matrix.client }}" "${{ matrix.selenium }}" "$RUNNER_TEMP/libs"
+      - name: Compile
+        run: bash .github/ci-check/compile.sh "$RUNNER_TEMP/java" "$RUNNER_TEMP/libs"
