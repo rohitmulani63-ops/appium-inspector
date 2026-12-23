@@ -1,0 +1,66 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/csharp-**']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Go to the parent commit, without the files of this check
+        run: git checkout -q HEAD~1 && git log -1 --format=%H
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: All unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+  compile:
+    name: dotnet build (client ${{ matrix.client }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        client: ['5.0.0', '9.1.0']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Write the generated C# files
+        env:
+          CS_OUT: ${{ runner.temp }}/cs
+          CS_RUN_OUT: ${{ runner.temp }}/cs-run
+        run: npx vitest run unit/generate-csharp.spec.ts
+      - name: Compile
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: 1
+          DOTNET_NOLOGO: 1
+        run: bash .github/ci-check/compile-csharp.sh "$RUNNER_TEMP/cs" "${{ matrix.client }}"
+      - name: Run the option lines, and three commands against a fake server
+        if: ${{ !cancelled() }}
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: 1
+          DOTNET_NOLOGO: 1
+        run: bash .github/ci-check/run-options.sh "$RUNNER_TEMP/cs-run" "${{ matrix.client }}"
