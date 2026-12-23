@@ -1,0 +1,51 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/webmate-**']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Go to the parent commit, without the files of this check
+        run: git checkout -q HEAD~1 && git log -2 --format='%H %s'
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: All unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+      - name: With the old webmate.ts exactly the three hosts without a scheme must fail
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q HEAD~1 -- app/common/renderer/lib/vendor/webmate.ts
+          git diff --cached --stat
+          code=0
+          npx vitest run unit/vendor/webmate --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/old.json" || code=$?
+          test "$code" -ne 0
+          node -e '
+            const {testResults} = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const tests = testResults.flatMap((file) => file.assertionResults);
+            for (const t of tests) console.log(t.status, "|", t.title, "|", (t.failureMessages[0] || "").split("\n")[0]);
+            const passed = tests.filter((t) => t.status === "passed").map((t) => t.title);
+            const failed = tests.filter((t) => t.status === "failed");
+            const ok = tests.length === 4 && failed.length === 3 && passed.length === 1 && passed[0].includes("https://");
+            console.log(ok ? "as expected" : "NOT as expected");
+            process.exit(ok ? 0 : 1);
+          ' "$RUNNER_TEMP/old.json"
