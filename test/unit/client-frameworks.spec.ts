@@ -81,7 +81,7 @@ describe('client-frameworks', function () {
 
     it('should generate C# code using null', function () {
       const code = buildFramework(DotNetNUnitFramework).getCodeString(true);
-      expect(code).toContain('options.AddAdditionalAppiumOption("appium:app", null);');
+      expect(code).toContain('options.App = null;');
       expect(code).toContain(
         'options.AddAdditionalAppiumOption("goog:chromeOptions", new Dictionary<string, dynamic> {{"args", new object[] {"--headless"}}, {"mobile-emulation", null}});',
       );
@@ -509,6 +509,49 @@ describe('client-frameworks', function () {
     expect(framework.getCodeString()).toBe(
       'await driver.executeScript("mobile: test", []);\nawait driver.executeScript("mobile: hideKeyboard", []);\n',
     );
+  });
+
+  describe('C# client calls', function () {
+    const buildDotNet = (platformName: string, automationName: string) =>
+      new DotNetNUnitFramework(SERVER_URL, SERVER_URL_PARTS, {platformName, 'appium:automationName': automationName});
+
+    it('should set the capabilities that have a property in AppiumOptions through it', function () {
+      const framework = new DotNetNUnitFramework(SERVER_URL, SERVER_URL_PARTS, {
+        platformName: 'Android',
+        'appium:automationName': 'UiAutomator2',
+        'appium:platformVersion': 16,
+        app: '/tmp/app.apk',
+        'appium:noReset': true,
+      });
+      expect(framework.getCodeString(true)).toContain(
+        [
+          'options.PlatformName = "Android";',
+          'options.AutomationName = "UiAutomator2";',
+          'options.PlatformVersion = "16";',
+          'options.App = "/tmp/app.apk";',
+          'options.AddAdditionalAppiumOption("appium:noReset", true);',
+        ].join('\n        '),
+      );
+    });
+
+    it('should only use settings and app state with the Android and iOS drivers', function () {
+      for (const framework of [buildDotNet('Android', 'UiAutomator2'), buildDotNet('iOS', 'XCUITest')]) {
+        expect(framework.codeFor_getSettings()).toBe('var settings = _driver.Settings;');
+        expect(framework.codeFor_updateSettings(null, null, {flag: true})).toBe('_driver.SetSetting("flag", true);');
+        expect(framework.codeFor_queryAppState(null, null, 'a.b')).toBe('var appState = _driver.GetAppState("a.b");');
+      }
+      for (const framework of [buildDotNet('mac', 'Mac2'), buildDotNet('Windows', 'Windows')]) {
+        expect(framework.codeFor_getSettings()).toBe('// Not supported: getSettings');
+        expect(framework.codeFor_updateSettings(null, null, {flag: true})).toBe('// Not supported: updateSettings');
+        expect(framework.codeFor_queryAppState(null, null, 'a.b')).toBe('// Not supported: queryAppState');
+      }
+    });
+
+    it('should push the decoded content of a file', function () {
+      expect(buildDotNet('Android', 'UiAutomator2').codeFor_pushFile(null, null, '/sdcard/a.txt', 'Zm9v')).toBe(
+        '_driver.PushFile("/sdcard/a.txt", Convert.FromBase64String("Zm9v"));',
+      );
+    });
   });
 
   describe('rotation in Java', function () {
