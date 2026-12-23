@@ -1,3 +1,4 @@
+import {Spin} from 'antd';
 import {useEffect, useRef, useState} from 'react';
 
 import {COMMAND_EXECUTE_SCRIPT} from '../../../constants/commands.js';
@@ -22,12 +23,13 @@ const Commands = ({applyClientMethod, getSupportedSessionMethods, getItemColspan
   const [curCommandDetails, setCurCommandDetails] = useState(null);
   const curCommandParamValsRef = useRef([]);
 
-  const [commandResult, setCommandResult] = useState(undefined);
+  const [isCommandRunning, setIsCommandRunning] = useState(false);
+  const [commandResult, setCommandResult] = useState(null);
 
-  const startCommand = (commandDetails) => {
+  const startCommand = async (commandDetails) => {
     setCurCommandDetails(commandDetails);
     if (isEmpty(commandDetails.details.params)) {
-      prepareAndRunCommand(commandDetails);
+      await prepareAndRunCommand(commandDetails);
     }
   };
 
@@ -59,16 +61,22 @@ const Commands = ({applyClientMethod, getSupportedSessionMethods, getItemColspan
     return [adjustedCmdName, adjustedCmdParams];
   };
 
-  const runCommand = async (methodName, args, skipRefresh) => {
-    const res = await applyClientMethod({
-      methodName,
-      args,
-      skipRefresh,
-    });
-    setCommandResult(res);
+  const runCommand = async (commandName, methodName, args, skipRefresh) => {
+    setIsCommandRunning(true);
+    try {
+      const value = await applyClientMethod({
+        methodName,
+        args,
+        skipRefresh,
+      });
+      // Keep the name with the result, since the parameters window may already be closed
+      setCommandResult({commandName, value});
+    } finally {
+      setIsCommandRunning(false);
+    }
   };
 
-  const prepareAndRunCommand = (commandDetails) => {
+  const prepareAndRunCommand = async (commandDetails) => {
     const {
       name: cmdName,
       details: {params: cmdParams, refresh = false},
@@ -76,12 +84,11 @@ const Commands = ({applyClientMethod, getSupportedSessionMethods, getItemColspan
     } = commandDetails;
 
     const [newCmdName, newCmdParams] = prepareCommand(cmdName, cmdParams, isExecute);
-    // Do not await - let the command run in the background without blocking the UI
-    void runCommand(newCmdName, newCmdParams, !refresh);
+    await runCommand(cmdName, newCmdName, newCmdParams, !refresh);
   };
 
   const clearCurrentCommand = () => {
-    setCommandResult(undefined);
+    setCommandResult(null);
     setCurCommandDetails(null);
     curCommandParamValsRef.current = [];
   };
@@ -98,19 +105,21 @@ const Commands = ({applyClientMethod, getSupportedSessionMethods, getItemColspan
   return (
     <CommandsTabCard>
       <div className={styles.commandsContainer}>
-        {/* do not use ternary operator, as that will show the static list
-            while getSupportedSessionMethods is running */}
-        {hasMethodsMap === false && (
-          <StaticCommandsContent getItemColspan={getItemColspan} startCommand={startCommand} />
-        )}
-        {hasMethodsMap && (
-          <MethodMapCommandsTabs
-            getItemColspan={getItemColspan}
-            driverCommands={driverCommands}
-            driverExecuteMethods={driverExecuteMethods}
-            startCommand={startCommand}
-          />
-        )}
+        <Spin spinning={isCommandRunning}>
+          {/* do not use ternary operator, as that will show the static list
+              while getSupportedSessionMethods is running */}
+          {hasMethodsMap === false && (
+            <StaticCommandsContent getItemColspan={getItemColspan} startCommand={startCommand} />
+          )}
+          {hasMethodsMap && (
+            <MethodMapCommandsTabs
+              getItemColspan={getItemColspan}
+              driverCommands={driverCommands}
+              driverExecuteMethods={driverExecuteMethods}
+              startCommand={startCommand}
+            />
+          )}
+        </Spin>
         {!!curCommandDetails && (
           <CommandParametersModal
             curCommandDetails={curCommandDetails}
@@ -119,10 +128,10 @@ const Commands = ({applyClientMethod, getSupportedSessionMethods, getItemColspan
             clearCurrentCommand={clearCurrentCommand}
           />
         )}
-        {commandResult !== undefined && (
+        {commandResult?.value !== undefined && (
           <CommandResultModal
             commandName={curCommandDetails.name}
-            commandResult={commandResult}
+            commandResult={commandResult.value}
             clearCurrentCommand={clearCurrentCommand}
           />
         )}
