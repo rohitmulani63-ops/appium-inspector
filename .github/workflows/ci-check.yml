@@ -1,0 +1,33 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/csharp-**']
+permissions:
+  contents: read
+jobs:
+  compile:
+    name: dotnet build (client ${{ matrix.client }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        client: ['5.0.0', '9.1.0']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Write the generated C# files
+        env:
+          CS_OUT: ${{ runner.temp }}/cs
+        run: npx vitest run unit/generate-csharp.spec.ts
+      - name: Compile
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: 1
+          DOTNET_NOLOGO: 1
+        run: bash .github/ci-check/compile-csharp.sh "$RUNNER_TEMP/cs" "${{ matrix.client }}"
