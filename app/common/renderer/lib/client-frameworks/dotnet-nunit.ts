@@ -183,29 +183,33 @@ ${this.indent(code, 8)}
   codeFor_tap(varNameIgnore: unknown, varIndexIgnore: unknown, pointerActions: PointerActions): string {
     const {x, y} = this.getTapCoordinatesFromPointerActions(pointerActions);
     return `
-var finger = new PointerInputDevice(PointerKind.Touch);
-var tapPoint = new Point(${x}, ${y});
-var tap = new ActionSequence(finger);
-tap.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, tapPoint.X, tapPoint.Y, TimeSpan.Zero));
-tap.AddAction(finger.CreatePointerDown(MouseButton.Left));
-tap.AddAction(finger.CreatePause(TimeSpan.FromMilliseconds(50)));
-tap.AddAction(finger.CreatePointerUp(MouseButton.Left));
-_driver.PerformActions(new List<ActionSequence> { tap });
+{
+    var finger = new PointerInputDevice(PointerKind.Touch);
+    var tapPoint = new Point(${x}, ${y});
+    var tap = new ActionSequence(finger);
+    tap.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, tapPoint.X, tapPoint.Y, TimeSpan.Zero));
+    tap.AddAction(finger.CreatePointerDown(MouseButton.Left));
+    tap.AddAction(finger.CreatePause(TimeSpan.FromMilliseconds(50)));
+    tap.AddAction(finger.CreatePointerUp(MouseButton.Left));
+    _driver.PerformActions(new List<ActionSequence> { tap });
+}
 `;
   }
 
   codeFor_swipe(varNameIgnore: unknown, varIndexIgnore: unknown, pointerActions: PointerActions): string {
     const {x1, y1, x2, y2} = this.getSwipeCoordinatesFromPointerActions(pointerActions);
     return `
-var finger = new PointerInputDevice(PointerKind.Touch);
-var start = new Point(${x1}, ${y1});
-var end = new Point(${x2}, ${y2});
-var swipe = new ActionSequence(finger);
-swipe.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, start.X, start.Y, TimeSpan.Zero));
-swipe.AddAction(finger.CreatePointerDown(MouseButton.Left));
-swipe.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, end.X, end.Y, TimeSpan.FromMilliseconds(1000)));
-swipe.AddAction(finger.CreatePointerUp(MouseButton.Left));
-_driver.PerformActions(new List<ActionSequence> { swipe });
+{
+    var finger = new PointerInputDevice(PointerKind.Touch);
+    var start = new Point(${x1}, ${y1});
+    var end = new Point(${x2}, ${y2});
+    var swipe = new ActionSequence(finger);
+    swipe.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, start.X, start.Y, TimeSpan.Zero));
+    swipe.AddAction(finger.CreatePointerDown(MouseButton.Left));
+    swipe.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, end.X, end.Y, TimeSpan.FromMilliseconds(1000)));
+    swipe.AddAction(finger.CreatePointerUp(MouseButton.Left));
+    _driver.PerformActions(new List<ActionSequence> { swipe });
+}
 `;
   }
 
