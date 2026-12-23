@@ -1,0 +1,59 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/gestures-*']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Go to the parent commit, without the files of this check
+        run: git checkout -q HEAD~1 && git log -1 --format=%H
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint, format, types and unit tests
+        run: |
+          npm run lint
+          npm run format:check
+          npm run typecheck
+          npm run test:unit
+  check:
+    name: ${{ matrix.what }} ${{ matrix.client }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {what: java, client: 9.1.0}
+          - {what: java, client: 11.1.0}
+          - {what: cs, client: 5.0.0}
+          - {what: cs, client: 9.1.0}
+          - {what: scripts, client: ''}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Write the generated files
+        env:
+          GEN_OUT: ${{ runner.temp }}/gen
+        run: npx vitest run unit/generate-gestures.spec.ts
+      - name: Check them
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: 1
+          DOTNET_NOLOGO: 1
+        run: bash .github/ci-check/check-gestures.sh "$RUNNER_TEMP/gen" "${{ matrix.what }}" "${{ matrix.client }}"
