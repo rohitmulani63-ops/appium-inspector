@@ -1,0 +1,50 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/one-command-*']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint, format and types of the app code
+        run: |
+          mkdir -p "$RUNNER_TEMP/keep"
+          mv app/common/renderer/ci-commands.jsx "$RUNNER_TEMP/keep/"
+          npx oxlint -c oxlint.config.mjs app
+          npx oxfmt -c oxfmt.config.mjs --check app
+          npm run typecheck
+          mv "$RUNNER_TEMP/keep/ci-commands.jsx" app/common/renderer/
+      - name: Existing unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+      - name: Browser build still works
+        if: ${{ !cancelled() }}
+        run: npm run build:browser
+      - name: Click through the Commands tab in Chrome
+        if: ${{ !cancelled() }}
+        env:
+          SHOTS: ${{ runner.temp }}/shots
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund puppeteer-core@26.3.0
+          google-chrome --version
+          npx vite --port 5199 --strictPort > "$RUNNER_TEMP/vite.txt" 2>&1 &
+          for i in $(seq 60); do curl -sf http://localhost:5199/ci-commands.html > /dev/null && break; sleep 1; done
+          node test/ci-check/commands-browser.mjs || { status=$?; tail -20 "$RUNNER_TEMP/vite.txt"; exit $status; }
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
