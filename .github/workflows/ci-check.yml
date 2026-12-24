@@ -1,0 +1,63 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/webmate-4']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Go to the parent commit, without the files of this check
+        run: git checkout -q HEAD~1 && git log -3 --format='%H %s'
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: All unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+      - name: With each older webmate.ts exactly the expected tests must fail
+        if: ${{ !cancelled() }}
+        run: |
+          check() {
+            git checkout -q "$1" -- app/common/renderer/lib/vendor/webmate.ts
+            code=0
+            npx vitest run unit/vendor/webmate --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/old.json" || code=$?
+            test "$code" -ne 0
+            node -e '
+              const [file, ...expected] = process.argv.slice(1);
+              const {testResults} = JSON.parse(require("fs").readFileSync(file, "utf8"));
+              const tests = testResults.flatMap((f) => f.assertionResults);
+              for (const t of tests) console.log(t.status, "|", t.title, "|", (t.failureMessages[0] || "").split("\n")[0]);
+              const failed = tests.filter((t) => t.status === "failed").map((t) => t.title).sort();
+              const ok = tests.length === 10 && JSON.stringify(failed) === JSON.stringify(expected.sort());
+              console.log(ok ? "as expected" : "NOT as expected");
+              process.exit(ok ? 0 : 1);
+            ' "$RUNNER_TEMP/old.json" "${@:2}"
+          }
+          echo "== the first commit of the PR"
+          check HEAD~1 \
+            'should connect to the custom host "wss://selenium.example.com"' \
+            'should not take a host with a port for a scheme'
+          echo "== main"
+          check HEAD~2 \
+            'should connect to the custom host "selenium.example.com"' \
+            'should connect to the custom host " selenium.example.com "' \
+            'should connect to the custom host "selenium.example.com:443"' \
+            'should not take a host with a port for a scheme' \
+            'should reject the custom host "   "'
