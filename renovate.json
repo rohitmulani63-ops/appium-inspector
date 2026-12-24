@@ -1,0 +1,24 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>appium/appium-workflows//renovate/default", ":pinAllExceptPeerDependencies", "schedule:daily"],
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchCurrentVersion": "!/^0/",
+      "automerge": true
+    },
+    {
+      "matchPackageNames": ["antd", "@ant-design/icons"],
+      "groupName": "antd-related packages"
+    },
+    {
+      "matchPackageNames": ["appium", "@appium/**", "!@appium/base-plugin"],
+      "groupName": "Appium-related packages"
+    },
+    {
+      "matchPackageNames": ["@appium/base-plugin"],
+      "skipArtifactsUpdate": true
+    }
+  ]
+}

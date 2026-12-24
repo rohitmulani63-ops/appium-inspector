@@ -1,0 +1,69 @@
+.sessionContainer {
+  width: 100%;
+  height: 100%;
+  padding: 0 1em 1em 1em;
+  display: flex;
+  flex-flow: column;
+}
+
+.sessionContainer :global(.ant-divider-horizontal) {
+  margin: 0px;
+}
+
+.sessionContainer :global(.ant-tabs-tab .anticon.anticon-close-square) {
+  color: red;
+  margin-left: 10px;
+}
+
+.sessionContainer :global(.addCloudProviderTab) {
+  font-style: italic;
+}
+
+.sessionFooter {
+  margin-top: 1em;
+  text-align: right;
+  height: 30px;
+}
+
+.sessionFooter .desiredCapsLink {
+  float: left;
+}
+
+.builderTabsCont {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.builderTabsCont :global(.ant-tabs-body) {
+  height: 100%;
+}
+
+.scrollingTab {
+  overflow-y: scroll;
+  height: 100%;
+}
+
+.startSessionBtn {
+  margin-left: 1em;
+}
+
+.localDesc {
+  font-style: italic;
+  color: #666;
+  margin: 0;
+  padding: 6px 8px 0 8px;
+}
+
+.errorMessage {
+  padding-top: 1px;
+  color: #ff4d4f;
+  font-size: 12px;
+}
+
+.formattedCapabilitiesJson {
+  margin-bottom: 0;
+  overflow-y: scroll;
+  height: 100%;
+}

@@ -1,0 +1,17 @@
+.capsBoxFont {
+  font-family: monospace;
+}
+
+.newSessionForm {
+  overflow-y: auto;
+  overflow-x: hidden;
+  height: 100%;
+}
+
+.newSessionForm :global(.ant-form-item) {
+  margin-bottom: 0.5em;
+}
+
+.addCapabilityButton {
+  float: right;
+}
