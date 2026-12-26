@@ -1,0 +1,72 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/webmate-7']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: lts/*
+      - name: Move the workflow of this check out of the way
+        run: mv .github "$RUNNER_TEMP/github-folder" && git log -3 --format='%H %T %s'
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: All unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+      - name: With the older vendor files exactly the expected tests must fail
+        if: ${{ !cancelled() }}
+        run: |
+          check() {
+            git checkout -q "$1" -- app/common/renderer/lib/vendor
+            code=0
+            npx vitest run unit/vendor/webmate --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/$3.json" || code=$?
+            test "$code" -ne 0
+            node -e '
+              const [file, count, , ...expected] = process.argv.slice(1);
+              const {testResults} = JSON.parse(require("fs").readFileSync(file, "utf8"));
+              const tests = testResults.flatMap((f) => f.assertionResults);
+              for (const t of tests) console.log(t.status, "|", t.title, "|", (t.failureMessages[0] || "").split("\n")[0]);
+              const failed = tests.filter((t) => t.status === "failed").map((t) => t.title.replace(/\\t|\t/g, " ")).sort();
+              const ok = tests.length === Number(count) && JSON.stringify(failed) === JSON.stringify(expected.sort());
+              console.log(ok ? "as expected" : "NOT as expected");
+              process.exit(ok ? 0 : 1);
+            ' "$RUNNER_TEMP/$3.json" "$2" "${@:3}"
+          }
+          check HEAD~2 14 before \
+            'should reject the custom host "selenium .example.com"' \
+            'should reject the custom host "https//selenium.example.com"'
+      - name: Very long hosts are handled at once
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q HEAD -- app/common/renderer/lib/vendor
+          cat > test/unit/vendor/webmate-long.spec.ts <<'EOF'
+          import {expect, it, vi} from 'vitest';
+          import {WebmateVendor} from '../../../app/common/renderer/lib/vendor/webmate.js';
+          vi.mock('../../../app/common/renderer/i18next.js', () => ({default: {t: (key: string) => key}}));
+          const long = 'a'.repeat(5 * 1024 * 1024);
+          it.each([['plain', long], ['space at the end', `${long} b`], ['slashes', 'https//' + '/'.repeat(5 * 1024 * 1024)], ['spaces', `a${' '.repeat(5 * 1024 * 1024)}b`]])('%s', async (_name, seleniumHost) => {
+            const start = performance.now();
+            const result = await new WebmateVendor({webmate: {apiKey: 'key', useCustomHost: true, seleniumHost}}, {}).apply().then(() => 'accepted', (e) => e.message.slice(0, 20));
+            console.log(_name, result, Math.round(performance.now() - start), 'ms');
+            expect(performance.now() - start).toBeLessThan(2000);
+          });
+          EOF
+          npx vitest run unit/vendor/webmate-long
