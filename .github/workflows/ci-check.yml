@@ -1,0 +1,152 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/robotactions-2']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Move the workflow of this check out of the way
+        run: mv .github "$RUNNER_TEMP/github-folder" && git log -3 --format='%H %T %s'
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: All unit tests
+        if: ${{ !cancelled() }}
+        run: npm run test:unit
+      - name: Older and newer vendor files side by side
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p app/common/renderer/lib/vendor-older
+          for f in base robotactions webmate headspin astrofarm experitest mobitru; do
+            git show "HEAD~2:app/common/renderer/lib/vendor/$f.ts" > "app/common/renderer/lib/vendor-older/$f.ts"
+          done
+          cat > test/unit/vendor/compare.spec.ts <<'EOF'
+          import {expect, it, vi} from 'vitest';
+          vi.mock('../../../app/common/renderer/i18next.js', () => ({default: {t: (key: string) => key}}));
+          const load = async (dir: string, file: string, name: string) => (await import(`../../../app/common/renderer/lib/${dir}/${file}.ts`))[name];
+          const run = async (Vendor: any, server: any) => {
+            const caps = {};
+            try {
+              return JSON.stringify([await new Vendor(structuredClone(server), caps).apply(), caps]);
+            } catch (e) {
+              return `ERROR ${(e as Error).message}`;
+            }
+          };
+          const schemes = ['', 'https://', 'http://', 'HTTPS://', 'https:/', 'https:', 'https//', 'http//', 'ws://', 'wss//', 's3://', '://', '//', ' https://', 'htps://', 'htps:///', 'ftp://', 'ftp//', 'file:///', 'foo://'];
+          const users = ['', 'user:pw@', 'user name:pw@'];
+          const hosts = ['acme.example.com', 'localhost', '10.0.0.5', '[::1]', 'a b', 'acme\t.example.com', 'ws', ''];
+          const ports = ['', ':443', ':8443', ':99999', ':abc', ':'];
+          const paths = ['', '/', '/wd/hub', '//wd/hub', '/a b', '/a:/b', '?a=:/', '#x', '/a\tb', ' '];
+          type Input = {value: string; host: string};
+          const inputs: Input[] = [];
+          for (const s of schemes) for (const u of users) for (const h of hosts) for (const p of ports) for (const q of paths) {
+            inputs.push({value: s + u + h + p + q, host: h === 'a b' ? '' : h.replace('\t', '')});
+          }
+          it.each([
+            ['headspin', 'HeadspinVendor', (v: string) => ({headspin: {webDriverUrl: v}})],
+            ['astrofarm', 'AstrofarmVendor', (v: string) => ({astrofarm: {webDriverUrl: v}})],
+            ['mobitru', 'MobitruVendor', (v: string) => ({mobitru: {webDriverUrl: v, accessKey: 'key'}})],
+            ['experitest', 'ExperitestVendor', (v: string) => ({experitest: {url: v, accessKey: 'key'}})],
+          ])('%s is the same for every input', async (file, name, server) => {
+            const [Older, Newer] = [await load('vendor-older', file, name), await load('vendor', file, name)];
+            expect(Older).not.toBe(Newer);
+            let errors = 0;
+            const different: string[] = [];
+            for (const {value} of inputs) {
+              const older = await run(Older, server(value));
+              if (older.startsWith('ERROR')) errors++;
+              if ((await run(Newer, server(value))) !== older) different.push(value);
+            }
+            console.log(file, inputs.length, 'inputs,', errors, 'errors,', different.length, 'different');
+            expect(different).toEqual([]);
+            expect(errors).toBeGreaterThan(0);
+            expect(errors).toBeLessThan(inputs.length);
+          }, 120000);
+          it.each([
+            ['robotactions', 'RobotActionsVendor', (v: string) => ({robotactions: {host: v, token: 'token'}})],
+            ['webmate', 'WebmateVendor', (v: string) => ({webmate: {apiKey: 'key', useCustomHost: true, seleniumHost: v}})],
+          ])('%s keeps every right host and refuses no less', async (file, name, server) => {
+            const [Older, Newer] = [await load('vendor-older', file, name), await load('vendor', file, name)];
+            const right = (r: string, h: string) => h !== '' && !r.startsWith('ERROR') && JSON.parse(r)[0].host === h;
+            const short = (r: string) => (r.startsWith('ERROR') ? r.slice(0, 40) : `host ${JSON.stringify(JSON.parse(r)[0].host)}`);
+            const lost: string[] = [];
+            const worse: string[] = [];
+            const hasHost = (r: string) => !r.startsWith('ERROR') && !!JSON.parse(r)[0].host;
+            const wrong = new Set<string>();
+            let [kept, gained, refused] = [0, 0, 0];
+            for (const {value, host} of inputs) {
+              const [older, newer] = [await run(Older, server(value)), await run(Newer, server(value))];
+              const [was, is] = [right(older, host), right(newer, host)];
+              if (was && is) kept++;
+              else if (was) lost.push(value);
+              else if (is) gained++;
+              else if (newer.startsWith('ERROR')) refused++;
+              else if (!hasHost(older)) worse.push(value);
+              else wrong.add(`${JSON.stringify(value)} | older: ${short(older)} | newer: ${short(newer)}`);
+            }
+            // `ws` is a host here, but `ws:443`, `ws:/` and `ws//` also read as a scheme
+            const [withTab, readsAsScheme] = [(v: string) => v.includes('\t'), (v: string) => /^ws(:\d|:\/|\/\/)/.test(v)];
+            const others = lost.filter((v) => !withTab(v) && !readsAsScheme(v));
+            console.log(file, {kept, gained, refused, wrong: wrong.size, lost: lost.length, lostWithTab: lost.filter(withTab).length});
+            console.log(file, 'lost, reads as a scheme:', JSON.stringify(lost.filter((v) => !withTab(v) && readsAsScheme(v))));
+            console.log(file, 'not refused and not the expected host:\n' + [...wrong].slice(0, 80).join('\n'));
+            console.log(file, 'refused or empty before, a wrong host now:', JSON.stringify(worse));
+            // `host://path` can't be told from a scheme
+            expect(others).toEqual(file === 'robotactions' ? ['acme.example.com://wd/hub'] : []);
+            const both = ['ws:443/a b', 'ws:8443/a b', 'ws:99999/a b', 'ws:abc/a b', '/a:/b', '///a:/b', 'https:?a=:/'];
+            expect(worse.sort()).toEqual(file === 'webmate' ? both.sort() : []);
+          }, 120000);
+          EOF
+          npx vitest run unit/vendor/compare
+      - name: With the older vendor files exactly the expected tests must fail
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q HEAD~2 -- app/common/renderer/lib/vendor
+          code=0
+          npx vitest run unit/vendor/webmate unit/vendor/robotactions unit/vendor/headspin --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older.json" || code=$?
+          test "$code" -ne 0
+          node -e '
+            const {testResults} = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const tests = testResults.flatMap((f) => f.assertionResults);
+            for (const t of tests) console.log(t.status, "|", t.title, "|", (t.failureMessages[0] || "").split("\n")[0]);
+            const failed = tests.filter((t) => t.status === "failed").map((t) => t.title.replace(/\\t|\t/g, " ")).sort();
+            const expected = process.argv.slice(3).sort();
+            const ok = tests.length === Number(process.argv[2]) && JSON.stringify(failed) === JSON.stringify(expected);
+            console.log(tests.length, "tests,", failed.length, "failed,", ok ? "as expected" : "NOT as expected");
+            process.exit(ok ? 0 : 1);
+          ' "$RUNNER_TEMP/older.json" 57 \
+            'should connect to the host of "https:/acme.example.com"' \
+            'should connect to the host of "https:acme.example.com"' \
+            'should connect to the host of "wss:/acme.example.com"' \
+            'should reject the host "a b"' \
+            'should reject the host "https://a b"' \
+            'should reject the host "https://"' \
+            'should reject the host "://acme.example.com"' \
+            'should reject the host "acme.example.com:port"' \
+            'should reject the host "https//acme.example.com"' \
+            'should reject the host "wss//acme.example.com"' \
+            'should reject the host "htps:///acme.example.com"' \
+            'should reject the host "htps://a b"' \
+            'should reject the host "acme .example.com"' \
+            'should connect to the custom host "selenium.example.com/a b"' \
+            'should connect to the custom host "selenium.example.com//wd/hub"' \
+            'should connect to the custom host "selenium.example.com/a:/b"' \
+            'should connect to the custom host "selenium.example.com:/wd/hub"'
