@@ -1,0 +1,114 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/gesture-coords-3']
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Move the files of this check out of the way
+        run: mv .github "$RUNNER_TEMP/github-folder"
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: No lint warning for the changed file
+        if: ${{ !cancelled() }}
+        run: npx oxlint -c oxlint.config.mjs --deny-warnings app/common/renderer/components/SessionInspector/GesturesTab/GestureEditor/GestureEditor.jsx
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Integration tests
+        if: ${{ !cancelled() }}
+        run: npm run test:integration
+  chrome:
+    name: chrome, ${{ matrix.code }} code
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - code: new
+            expect: '[]'
+          - code: old
+            expect: >-
+              ["nothing is repeated after the click", "typed X stays (%)", "typed Y stays (%)", "typed X stays (px)"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Go back to the old code
+        if: ${{ matrix.code == 'old' }}
+        run: |
+          git checkout -q HEAD~2 -- app
+          git diff --cached --stat
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Browser build
+        run: npm run build:browser
+      - name: Install Appium with the fake driver
+        env:
+          APPIUM_HOME: ${{ runner.temp }}/appium-home
+        run: |
+          mkdir -p "$APPIUM_HOME" "$RUNNER_TEMP/appium" && cd "$RUNNER_TEMP/appium"
+          npm init -y > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund appium@4.2.0
+          npx appium --version
+          npx appium driver install --source=npm @appium/fake-driver@7.1.1
+      - name: Use the gesture editor in Chrome
+        env:
+          APPIUM_HOME: ${{ runner.temp }}/appium-home
+          SHOTS: ${{ runner.temp }}/shots
+          FAKE_APP: ${{ github.workspace }}/test/fixtures/fake-app.xml
+          EXPECT_FAIL: ${{ matrix.expect }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser"
+          cp .github/ci-check/gesture-browser.mjs "$RUNNER_TEMP/browser/"
+          (cd "$RUNNER_TEMP/browser" && npm init -y > /dev/null && npm install --ignore-scripts --no-audit --no-fund puppeteer-core@26.3.0)
+          (cd "$RUNNER_TEMP/appium" && npx appium --address 127.0.0.1 --port 4723 --allow-insecure='*:cors' > "$RUNNER_TEMP/appium.txt" 2>&1 &)
+          npx vite preview --host 127.0.0.1 --port 5199 --strictPort > "$RUNNER_TEMP/vite.txt" 2>&1 &
+          for i in $(seq 60); do
+            curl -sf http://127.0.0.1:4723/status > /dev/null && curl -sf http://127.0.0.1:5199/ > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:4723/status > /dev/null || { echo 'Appium did not start'; exit 1; }
+          curl -sf http://127.0.0.1:5199/ > /dev/null || { echo 'the page is not served'; exit 1; }
+          node "$RUNNER_TEMP/browser/gesture-browser.mjs"
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots-${{ matrix.code }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
