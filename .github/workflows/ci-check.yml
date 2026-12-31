@@ -1,0 +1,80 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/attach-by-id-3']
+permissions:
+  contents: read
+jobs:
+  chrome:
+    name: ${{ matrix.code }} code, Appium ${{ matrix.appium }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {code: new, appium: 2.11.5, base: 9.11.5, driver: 5.5.7, cors: --allow-cors, expect: '[]', asked: '/session/ID/appium/capabilities 404, /session/ID 200'}
+          - {code: old, appium: 2.11.5, base: 9.11.5, driver: 5.5.7, cors: --allow-cors, expect: '[]', asked: '/session/ID 200'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Go back to the old code
+        if: ${{ matrix.code == 'old' }}
+        run: |
+          git checkout -q HEAD~2 -- app
+          git diff --cached --stat
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Browser build
+        run: npm run build:browser
+      - name: Install Appium with the fake driver
+        env:
+          APPIUM_HOME: ${{ runner.temp }}/appium-home
+          APPIUM_VERSION: ${{ matrix.appium }}
+          DRIVER_VERSION: ${{ matrix.driver }}
+          BASE_VERSION: ${{ matrix.base }}
+        run: |
+          mkdir -p "$APPIUM_HOME" "$RUNNER_TEMP/appium" && cd "$RUNNER_TEMP/appium"
+          npm init -y > /dev/null
+          # Without this, npm takes the newest 9.x, which already has the new endpoint
+          npm pkg set "overrides.@appium/base-driver=$BASE_VERSION"
+          npm install --ignore-scripts --no-audit --no-fund "appium@$APPIUM_VERSION"
+          npm ls @appium/base-driver || true
+          npx appium --version
+          npx appium driver install --source=npm "@appium/fake-driver@$DRIVER_VERSION"
+      - name: Attach to a running session in Chrome
+        env:
+          APPIUM_HOME: ${{ runner.temp }}/appium-home
+          CORS: ${{ matrix.cors }}
+          SHOTS: ${{ runner.temp }}/shots
+          FAKE_APP: ${{ github.workspace }}/test/fixtures/fake-app.xml
+          EXPECT_FAIL: ${{ matrix.expect }}
+          EXPECT_ASKED: ${{ matrix.asked }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser"
+          cp .github/ci-check/attach-browser.mjs "$RUNNER_TEMP/browser/"
+          (cd "$RUNNER_TEMP/browser" && npm init -y > /dev/null && npm install --ignore-scripts --no-audit --no-fund puppeteer-core@26.3.0)
+          (cd "$RUNNER_TEMP/appium" && npx appium --address 127.0.0.1 --port 4723 "$CORS" > "$RUNNER_TEMP/appium.txt" 2>&1 &)
+          npx vite preview --host 127.0.0.1 --port 5199 --strictPort > "$RUNNER_TEMP/vite.txt" 2>&1 &
+          for i in $(seq 60); do
+            curl -sf http://127.0.0.1:4723/status > /dev/null && curl -sf http://127.0.0.1:5199/ > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:4723/status > /dev/null || { echo 'Appium did not start'; exit 1; }
+          curl -sf http://127.0.0.1:5199/ > /dev/null || { echo 'the page is not served'; exit 1; }
+          node "$RUNNER_TEMP/browser/attach-browser.mjs"
+      - name: Requests for session details in the Appium log
+        if: ${{ !cancelled() }}
+        run: grep -oE -- '(-->|<--) GET /session/[0-9a-f-]+(/appium/capabilities)?( [0-9]+)?' "$RUNNER_TEMP/appium.txt" | sort | uniq -c || true
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-${{ matrix.code }}-${{ matrix.appium }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
