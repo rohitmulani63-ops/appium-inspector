@@ -193,7 +193,8 @@ function prepareElementSelection(path: string, dispatch: Dispatch, getState: Get
 }
 
 // Calls Appium's findElement for each candidate strategy/selector until one succeeds,
-// caches the resulting elementId, and returns it (or null if none of them worked).
+// caches the resulting elementId, and returns it (or null if none of them worked,
+// or if the selected element changed in the meantime).
 // Shared by selectElement (debounced below) and tapElement (called immediately).
 async function resolveElementId(
   strategyMap: SuggestedLocatorList,
@@ -209,9 +210,13 @@ async function resolveElementId(
     });
     let {elementId} = requireResult(await action(dispatch, getState));
 
+    // Stop if the selected element changed in the meantime: this result is not about the new one
+    if (getState().inspector.selectedElementPath !== path) {
+      return null;
+    }
+
     // Set the elementId for the selected element
-    // (check first that the selectedElementPath didn't change, to avoid race conditions)
-    if (elementId && getState().inspector.selectedElementPath === path) {
+    if (elementId) {
       dispatch({type: SET_SELECTED_ELEMENT_ID, elementId});
       return elementId;
     }

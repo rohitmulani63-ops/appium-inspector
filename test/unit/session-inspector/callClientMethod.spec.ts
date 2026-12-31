@@ -1,14 +1,18 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {
   FINDING_ELEMENT_IN_SOURCE,
   FINDING_ELEMENT_IN_SOURCE_COMPLETED,
   METHOD_CALL_DONE,
+  SET_SOURCE_AND_SCREENSHOT,
   applyClientMethod,
   callClientMethod,
   findLocatedElementInSource,
+  selectElement,
+  tapElement,
 } from '../../../app/common/renderer/actions/SessionInspector.js';
 import InspectorDriver from '../../../app/common/renderer/lib/appium/inspector-driver.js';
+import inspector from '../../../app/common/renderer/reducers/SessionInspector.js';
 import type {SourceNode} from '../../../app/common/renderer/types/source.js';
 import {xmlToJSON} from '../../../app/common/renderer/utils/source-parsing.js';
 
@@ -83,6 +87,95 @@ describe('SessionInspector actions', function () {
       await expect(action(dispatch, getState, undefined)).rejects.toThrow('The client method call failed');
       expect(dispatch).toHaveBeenCalledWith({type: FINDING_ELEMENT_IN_SOURCE});
       expect(dispatch).toHaveBeenLastCalledWith({type: FINDING_ELEMENT_IN_SOURCE_COMPLETED});
+    });
+  });
+
+  describe('#selectElement and #tapElement', function () {
+    const DEBOUNCE_MILLIS = 1000;
+    // Each element has two suggested locators: its id and an xpath
+    const sourceXML = '<app><button id="first"/><button id="second"/></app>';
+    const firstPath = '0';
+    const secondPath = '1';
+
+    let lookups: {selector: string; resolve: (result: {id?: string}) => void}[];
+    let state: ReturnType<typeof inspector>;
+    const dispatch = ((action: Parameters<typeof inspector>[1]) => {
+      state = inspector(state, action);
+    }) as never;
+    const getState = (() => ({inspector: state})) as never;
+
+    const select = (path: string) => void selectElement(path)(dispatch, getState, undefined);
+    const selectors = () => lookups.map(({selector}) => selector);
+    const answer = async (index: number, result: {id?: string}) => {
+      lookups[index].resolve(result);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    beforeEach(function () {
+      vi.useFakeTimers();
+      lookups = [];
+      vi.mocked(InspectorDriver.instance).mockReturnValue({
+        run: ({selector}: {selector: string}) =>
+          new Promise((resolve) => {
+            lookups.push({selector, resolve});
+          }),
+      } as never);
+      state = inspector(undefined, {type: SET_SOURCE_AND_SCREENSHOT, sourceXML, sourceJSON: xmlToJSON(sourceXML)});
+    });
+
+    afterEach(function () {
+      vi.useRealTimers();
+    });
+
+    it('should stop looking up an element once another one is selected', async function () {
+      select(firstPath);
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MILLIS);
+      expect(selectors()).toEqual(['first']);
+
+      select(secondPath);
+      await answer(0, {id: 'first-id'});
+      expect(selectors()).toEqual(['first']);
+      expect(state.selectedElementSearchInProgress).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MILLIS);
+      expect(selectors()).toEqual(['first', 'second']);
+      await answer(1, {id: 'second-id'});
+      expect(state.selectedElementId).toBe('second-id');
+      expect(state.elementInteractionsNotAvailable).toBe(false);
+    });
+
+    it('should not mark another element as not available if the last lookup of the previous one fails', async function () {
+      select(firstPath);
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MILLIS);
+      await answer(0, {});
+      expect(selectors()).toEqual(['first', '//button[@id="first"]']);
+
+      select(secondPath);
+      await answer(1, {});
+      expect(state.selectedElementSearchInProgress).toBe(true);
+      expect(state.elementInteractionsNotAvailable).toBe(false);
+    });
+
+    it('should stop looking up an element to tap once another one is selected', async function () {
+      const tap = tapElement(firstPath)(dispatch, getState, undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      select(secondPath);
+      await answer(0, {id: 'first-id'});
+      expect(selectors()).toEqual(['first']);
+      await tap;
+      expect(state.elementInteractionsNotAvailable).toBe(false);
+    });
+
+    it('should try all locators before marking the selected element as not available', async function () {
+      select(secondPath);
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MILLIS);
+      await answer(0, {});
+      expect(selectors()).toEqual(['second', '//button[@id="second"]']);
+      expect(state.elementInteractionsNotAvailable).toBe(false);
+
+      await answer(1, {});
+      expect(state.selectedElementSearchInProgress).toBe(false);
+      expect(state.elementInteractionsNotAvailable).toBe(true);
     });
   });
 });
