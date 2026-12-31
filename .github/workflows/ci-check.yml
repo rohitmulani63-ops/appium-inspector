@@ -1,0 +1,132 @@
+name: ci-check
+on:
+  push:
+    branches: ['ci-check/attach-by-id-2']
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Move the files of this check out of the way
+        run: mv .github "$RUNNER_TEMP/github-folder"
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Lint
+        run: npm run lint
+      - name: No lint warning for the changed files
+        if: ${{ !cancelled() }}
+        run: npx oxlint -c oxlint.config.mjs --deny-warnings app/common/renderer/actions/SessionBuilder.ts test/unit/session-builder/attachToSession.spec.ts
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: npm run format:check
+      - name: What the formatter would change
+        if: ${{ failure() }}
+        run: |
+          npx oxfmt -c oxfmt.config.mjs app/common/renderer/actions/SessionBuilder.ts test/unit/session-builder/attachToSession.spec.ts
+          git diff -- app test
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Integration tests
+        if: ${{ !cancelled() }}
+        run: npm run test:integration
+      - name: The new tests on the old code (must fail)
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q HEAD~2 -- app
+          git diff --cached --stat
+          if npx vitest run unit/session-builder/attachToSession; then echo 'the old code passes'; exit 1; fi
+  chrome:
+    name: ${{ matrix.code }} code, Appium ${{ matrix.appium }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {code: new, appium: 4.2.0, driver: 7.1.1, cors: "--allow-insecure=*:cors", expect: '[]'}
+          - {code: old, appium: 4.2.0, driver: 7.1.1, cors: "--allow-insecure=*:cors", expect: '["typed ID attaches", "link with autoStart attaches"]'}
+          - {code: new, appium: 3.9.1, driver: 6.2.5, cors: --allow-cors, expect: '[]'}
+          - {code: new, appium: 2.11.5, driver: 5.5.7, cors: --allow-cors, expect: '[]'}
+          - {code: old, appium: 2.11.5, driver: 5.5.7, cors: --allow-cors, expect: '[]'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Go back to the old code
+        if: ${{ matrix.code == 'old' }}
+        run: |
+          git checkout -q HEAD~2 -- app
+          git diff --cached --stat
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+      - name: Browser build
+        run: npm run build:browser
+      - name: Install Appium with the fake driver
+        env:
+          APPIUM_HOME: ${{ runner.temp }}/appium-home
+          APPIUM_VERSION: ${{ matrix.appium }}
+          DRIVER_VERSION: ${{ matrix.driver }}
+        run: |
+          mkdir -p "$APPIUM_HOME" "$RUNNER_TEMP/appium" && cd "$RUNNER_TEMP/appium"
+          npm init -y > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund "appium@$APPIUM_VERSION"
+          npx appium --version
+          npx appium driver install --source=npm "@appium/fake-driver@$DRIVER_VERSION"
+      - name: Attach to a running session in Chrome
+        env:
+          APPIUM_HOME: ${{ runner.temp }}/appium-home
+          CORS: ${{ matrix.cors }}
+          SHOTS: ${{ runner.temp }}/shots
+          FAKE_APP: ${{ github.workspace }}/test/fixtures/fake-app.xml
+          EXPECT_FAIL: ${{ matrix.expect }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser"
+          cp .github/ci-check/attach-browser.mjs "$RUNNER_TEMP/browser/"
+          (cd "$RUNNER_TEMP/browser" && npm init -y > /dev/null && npm install --ignore-scripts --no-audit --no-fund puppeteer-core@26.3.0)
+          (cd "$RUNNER_TEMP/appium" && npx appium --address 127.0.0.1 --port 4723 "$CORS" > "$RUNNER_TEMP/appium.txt" 2>&1 &)
+          npx vite preview --host 127.0.0.1 --port 5199 --strictPort > "$RUNNER_TEMP/vite.txt" 2>&1 &
+          for i in $(seq 60); do
+            curl -sf http://127.0.0.1:4723/status > /dev/null && curl -sf http://127.0.0.1:5199/ > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:4723/status > /dev/null || { echo 'Appium did not start'; exit 1; }
+          curl -sf http://127.0.0.1:5199/ > /dev/null || { echo 'the page is not served'; exit 1; }
+          node "$RUNNER_TEMP/browser/attach-browser.mjs"
+      - name: Requests for session details in the Appium log
+        if: ${{ !cancelled() }}
+        run: grep -oE -- '(-->|<--) GET /session/[0-9a-f-]+(/appium/capabilities)?( [0-9]+)?' "$RUNNER_TEMP/appium.txt" | sort | uniq -c || true
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-${{ matrix.code }}-${{ matrix.appium }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
